@@ -1,0 +1,133 @@
+# ops-bot.yaml — Example configuration
+#
+# Place this file in the root of your deploy repo.
+# Environment variables are expanded: ${VAR} or $VAR
+#
+# For the full reference, see docs/CONCEPT.md
+
+version: "1"
+
+# --- Runtime ---
+# What container runtime manages your services?
+runtime:
+  type: docker-compose              # "docker-compose" or "kubernetes"
+  compose_file: docker-compose.yml
+
+# --- Upstream (optional) ---
+# If your deploy repo references an upstream project repo,
+# ops-bot can clone it and apply patches before deploying.
+# upstream:
+#   repo: https://github.com/org/project-compose.git
+#   path: /opt/myapp
+#   strategy: reset                  # "reset" (clean) or "pull" (fast-forward)
+#   patches:
+#     - file: some/config.sh
+#       find: "old-value"
+#       replace: "new-value"
+#       description: "Why we patch this"
+
+# --- Services ---
+# Which services to monitor. At least one is required.
+services:
+  - name: myapp
+    health:
+      http: https://myapp.example.com/health
+      interval: 30s
+      timeout: 10s
+    restart:
+      enabled: true
+      max_retries: 3
+      cooldown: 5m
+    logs:
+      error_patterns:
+        - "panic:"
+        - "fatal"
+
+  - name: database
+    health:
+      tcp: localhost:5432
+      interval: 30s
+    restart:
+      enabled: true
+      max_retries: 2
+      cooldown: 10m
+
+  - name: reverse-proxy
+    health:
+      tcp: localhost:443
+      interval: 15s
+    restart:
+      enabled: true
+      max_retries: 1
+      cooldown: 10m
+
+# --- Backup ---
+backup:
+  schedule: "0 2 * * *"             # daily at 2:00 UTC
+  pre_hook: "docker compose stop myapp"
+  post_hook: "docker compose start myapp"
+  targets:
+    - type: local
+      path: /mnt/data/backups
+      retention: 7d
+    # - type: restic
+    #   repository: ${RESTIC_REPOSITORY}
+    #   password_env: RESTIC_PASSWORD
+    #   keep:
+    #     daily: 7
+    #     weekly: 4
+    #     monthly: 6
+  verify:
+    enabled: true
+    delay: 15m
+
+# --- Disk Monitoring ---
+disk:
+  paths:
+    - path: /mnt/data
+      warn: 70%
+      critical: 85%
+      emergency: 95%
+    - path: /
+      warn: 80%
+      critical: 90%
+  cleanup:
+    - command: "docker system prune -f"
+      when: warning
+    - command: "journalctl --vacuum-time=3d"
+      when: critical
+
+# --- Update Checking ---
+updates:
+  schedule: "0 3 * * 1"             # weekly Monday 3:00 UTC
+  sources:
+    - type: github-release
+      repo: org/project
+      current_command: "docker compose exec myapp myapp --version"
+  auto_update: false                 # create issue, don't auto-deploy
+
+# --- Maintenance ---
+maintenance:
+  docker_prune:
+    schedule: "0 4 * * 0"           # weekly Sunday 4:00 UTC
+    command: "docker system prune -af --volumes"
+
+# --- Notifications ---
+notifications:
+  github:
+    repo: your-org/your-deploy-repo
+    labels: ["ops-bot", "automated"]
+
+# --- AI Diagnostics (optional) ---
+# ai:
+#   enabled: true
+#   provider: anthropic
+#   model: claude-sonnet-4-5-20250929
+#   api_key_env: ANTHROPIC_API_KEY
+#   max_turns: 10
+#   allowed_actions:
+#     - "docker compose restart {service}"
+#     - "docker compose logs {service}"
+#   forbidden_actions:
+#     - "docker compose down"
+#     - "rm -rf"
